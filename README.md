@@ -187,8 +187,6 @@ hbus uninstall                                                    # 无痕卸载
 
 ## 架构一览
 
-![Harness Bus 架构一览](assets/architecture.png)
-
 - **协作入口（零侵入）**：留在任意原生客户端里直接对话，一主三辅分层技能自动覆盖各原生客户端与共享技能目录（`SKILL.md` + `routing.md` + `playbooks.md` + 永不覆盖的个人 `custom.md`）。
 - **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名会话、常驻协议进程池、内置角色、进程级渠道注入、权限防套娃门禁、上游重连透视与预写日志账本。
 - **原生驱动层（可插拔）**：零内部依赖、按厂商独立子目录演进，以原生 ACP / RPC 协议直连多款主流工具，自动对齐无头权限与思考格式，持续扩展中。
@@ -205,9 +203,11 @@ hbus uninstall                                                    # 无痕卸载
 
 ---
 
-## 交流群
+## 社区交流
 
-欢迎加入 **Harness Bus 交流群**（QQ 群号：`680994752`），一起交流多模型协作玩法、驱动适配与实战反馈：
+- **GitHub Discussions（公开异步交流）**：欢迎在 [Discussions](https://github.com/leaveWhite9088/harness-bus/discussions) 分享多模型搭配玩法、排查经验或探讨后续路线（中英文皆可，便于沉淀检索）。
+- **GitHub Issues（故障与驱动建议）**：遇到运行问题或希望接入新的原生 CLI 驱动，欢迎按模板提交 [Issue](https://github.com/leaveWhite9088/harness-bus/issues/new/choose)；提交代码前请先阅读 [贡献指南](.github/CONTRIBUTING.md)。
+- **QQ 交流群（中文即时交流）**：欢迎加入 **Harness Bus 交流群**（群号：`680994752`）一起交流多模型协作与实战反馈：
 
 <p align="center">
   <img src="assets/qq-group-qr.png" alt="Harness Bus QQ 交流群二维码（群号 680994752）" width="240" />
@@ -227,7 +227,9 @@ hbus uninstall                                                    # 无痕卸载
 
 <p align="center">
   <a href="SETUP_FOR_AI.md">AI 自动安装指南</a> ·
-  <a href="ARCHITECTURE.md">架构手册</a> ·
-  <a href="AGENTS.md">工程红线</a> ·
+  <a href="AGENTS.md">架构与工程红线</a> ·
+  <a href=".github/CONTRIBUTING.md">贡献指南</a> ·
+  <a href=".github/SECURITY.md">安全政策</a> ·
+  <a href=".github/CODE_OF_CONDUCT.md">行为准则</a> ·
   <a href="reports/report.md">质量与安全报告</a>
 </p>
