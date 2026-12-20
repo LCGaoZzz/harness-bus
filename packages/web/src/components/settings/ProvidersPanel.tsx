@@ -7,8 +7,9 @@ import { toast } from '@/components/ui/toast';
 import { ModelPicker } from './ModelPicker';
 import { useProviders } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
-import { parseSize, sizeText, slug } from '@/lib/format';
+import { buildSelectedModelLimits, sizeText, slug } from '@/lib/format';
 import type { Provider, ProviderCli, ProviderTest } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 interface Draft {
   id: string;
@@ -20,9 +21,46 @@ interface Draft {
   contexts: Record<string, string>;
   maxOutputs: Record<string, string>;
   types: string[];
+  typesTouched: boolean;
 }
 
-const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, maxOutputs: {}, types: clis.map((c) => c.type) });
+function cliProtocols(c: ProviderCli): ('anthropic' | 'openai')[] {
+  return c.protocols?.length ? c.protocols : [c.protocol];
+}
+
+function cliProtocolBadge(c: ProviderCli): string {
+  const protos = cliProtocols(c);
+  if (protos.includes('openai') && protos.includes('anthropic')) return '双协议';
+  return protos.includes('anthropic') ? 'Anthropic' : 'OpenAI';
+}
+
+function cliMatchesEndpoints(c: ProviderCli, openai: string, anthropic: string): boolean {
+  const hasOpenai = Boolean(openai.trim());
+  const hasAnthropic = Boolean(anthropic.trim());
+  if (!hasOpenai && !hasAnthropic) return true;
+  const protos = cliProtocols(c);
+  return (hasOpenai && protos.includes('openai')) || (hasAnthropic && protos.includes('anthropic'));
+}
+
+function matchingCliTypes(clis: ProviderCli[], openai: string, anthropic: string): string[] {
+  const hasOpenai = Boolean(openai.trim());
+  const hasAnthropic = Boolean(anthropic.trim());
+  if (!hasOpenai && !hasAnthropic) return [];
+  return clis.filter((c) => cliMatchesEndpoints(c, openai, anthropic)).map((c) => c.type);
+}
+
+const emptyDraft = (): Draft => ({
+  id: '',
+  name: '',
+  apiKey: '',
+  anthropic: '',
+  openai: '',
+  models: '',
+  contexts: {},
+  maxOutputs: {},
+  types: [],
+  typesTouched: false,
+});
 
 const draftOf = (p: Provider): Draft => ({
   id: p.id,
@@ -34,6 +72,7 @@ const draftOf = (p: Provider): Draft => ({
   contexts: Object.fromEntries(Object.entries(p.contexts ?? {}).map(([m, n]) => [m, sizeText(n)])),
   maxOutputs: Object.fromEntries(Object.entries(p.maxOutputs ?? {}).map(([m, n]) => [m, sizeText(n)])),
   types: p.types,
+  typesTouched: true,
 });
 
 type Result = ProviderTest | { error: string };
@@ -57,7 +96,14 @@ export function ProvidersPanel() {
   };
   const openEdit = (d: Draft, isNew: boolean) => setEdit({ d, isNew, session: ++editSeq.current });
   const set = (patch: Partial<Draft>, session?: number) =>
-    setEdit((e) => (e && (session === undefined || e.session === session) ? { ...e, d: { ...e.d, ...patch } } : e));
+    setEdit((e) => {
+      if (!e || (session !== undefined && e.session !== session)) return e;
+      const next = { ...e.d, ...patch };
+      if (!next.typesTouched && (patch.openai !== undefined || patch.anthropic !== undefined)) {
+        next.types = matchingCliTypes(clis, next.openai, next.anthropic);
+      }
+      return { ...e, d: next };
+    });
   const toggle = (id: string) =>
     setOpen((s) => {
       const n = new Set(s);
@@ -81,6 +127,13 @@ export function ProvidersPanel() {
     e.preventDefault();
     if (!edit || saving) return;
     const { d } = edit;
+    const limits = buildSelectedModelLimits(d.models, d.contexts, d.maxOutputs);
+    const firstErrEntry = Object.entries(limits.errors)[0];
+    if (firstErrEntry) {
+      const [modelId, errs] = firstErrEntry;
+      toast(`${modelId}：${[errs.context, errs.maxOutput].filter(Boolean).join('；')}`);
+      return;
+    }
     setSaving(true);
     try {
       const saved = await api<{ detachedThreads?: string[] }>('POST', '/api/providers', {
@@ -89,9 +142,9 @@ export function ProvidersPanel() {
         apiKey: d.apiKey.trim(),
         endpoints: { anthropic: d.anthropic.trim(), openai: d.openai.trim() },
         models: d.models,
-        contexts: Object.fromEntries(Object.entries(d.contexts).map(([m, t]): [string, number] => [m, parseSize(t)]).filter(([, n]) => n > 0)),
-        maxOutputs: Object.fromEntries(Object.entries(d.maxOutputs).map(([m, t]): [string, number] => [m, parseSize(t)]).filter(([, n]) => n >= 256)),
-        types: d.types,
+        contexts: limits.contexts,
+        maxOutputs: limits.maxOutputs,
+        types: d.typesTouched ? d.types : matchingCliTypes(clis, d.openai, d.anthropic),
       });
       setEdit(null);
       toast(
@@ -147,9 +200,17 @@ export function ProvidersPanel() {
 
   if (edit) {
     const label = 'grid-cols-[5.5em_minmax(0,1fr)]';
-    const valid = edit.d.name.trim() && edit.d.models.trim() && (edit.d.openai.trim() || edit.d.anthropic.trim()) && (!edit.isNew || edit.d.apiKey.trim());
+    const hasEndpoint = Boolean(edit.d.openai.trim() || edit.d.anthropic.trim());
+    const limitsCheck = buildSelectedModelLimits(edit.d.models, edit.d.contexts, edit.d.maxOutputs);
+    const hasLimitErrors = Object.keys(limitsCheck.errors).length > 0;
+    const valid =
+      Boolean(edit.d.name.trim()) &&
+      Boolean(edit.d.models.trim()) &&
+      hasEndpoint &&
+      (!edit.isNew || Boolean(edit.d.apiKey.trim())) &&
+      !hasLimitErrors;
     return (
-      <form onSubmit={(e) => void submit(e)} className="grid gap-2.5">
+      <form onSubmit={(e) => void submit(e)} className="grid min-w-0 grid-cols-1 gap-2.5">
         <Field label="名称" className={label}>
           <Input required autoFocus value={edit.d.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -177,12 +238,44 @@ export function ProvidersPanel() {
         />
         <div className="grid grid-cols-[5.5em_minmax(0,1fr)] items-start gap-x-2 text-[12.5px] text-muted">
           <span className="pt-0.5">CLI</span>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink">
-            {clis.map((c) => (
-              <Checkbox key={c.type} checked={edit.d.types.includes(c.type)} onChange={(on) => set({ types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type) })}>
-                {c.label}
-              </Checkbox>
-            ))}
+          <div className="grid min-w-0 grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink max-[620px]:grid-cols-1">
+              {clis.map((c) => {
+                const badge = cliProtocolBadge(c);
+                const matches = cliMatchesEndpoints(c, edit.d.openai, edit.d.anthropic);
+                const checked = edit.d.types.includes(c.type);
+                const unsupported = hasEndpoint && !matches;
+                return (
+                  <Checkbox
+                    key={c.type}
+                    checked={checked}
+                    title={unsupported ? `当前未填写 ${badge} 协议端点，保存后该 CLI 暂不可用` : `${c.label}（${badge}）`}
+                    className={cn('min-w-0', unsupported && 'opacity-65')}
+                    onChange={(on) =>
+                      set({
+                        typesTouched: true,
+                        types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type),
+                      })
+                    }
+                  >
+                    <span className="min-w-0 truncate">{c.label}</span>
+                    <span
+                      className={cn(
+                        'ml-auto shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] leading-none',
+                        unsupported
+                          ? 'border-warn-line bg-warn-bg text-warn'
+                          : 'border-line-2 bg-side text-muted',
+                      )}
+                    >
+                      {unsupported ? `缺 ${badge}` : badge}
+                    </span>
+                  </Checkbox>
+                );
+              })}
+            </div>
+            {!hasEndpoint ? (
+              <span className="text-[11.5px] text-muted">填好 OpenAI 或 Anthropic 端点后，会自动勾选协议匹配的 CLI。</span>
+            ) : null}
           </div>
         </div>
         <DialogActions>
@@ -196,9 +289,9 @@ export function ProvidersPanel() {
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
       {providers.length ? (
-        <ul className="m-0 grid list-none gap-2 p-0">
+        <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-2 p-0">
           {providers.map((p) => (
             <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => openEdit(draftOf(p), false)} onRemove={() => void remove(p)} />
           ))}
@@ -209,7 +302,7 @@ export function ProvidersPanel() {
         <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty>
       )}
       <div>
-        <Button size="sm" disabled={isPending || isError} onClick={() => openEdit(emptyDraft(clis), true)}>
+        <Button size="sm" disabled={isPending || isError} onClick={() => openEdit(emptyDraft(), true)}>
           ＋ 添加供应商
         </Button>
       </div>
@@ -232,7 +325,7 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
         .map(([proto, ep]) => `${proto} 裸探活返回 ${ep.status}`)
     : [];
   return (
-    <li className="card">
+    <li className="card min-w-0">
       <div className="flex items-center gap-2 px-2.5 py-2">
         <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={expanded}>
           <ChevronRight className={`size-3.5 shrink-0 text-muted transition-transform ${expanded ? 'rotate-90' : ''}`} />
@@ -251,7 +344,13 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
             </span>
           )
         ) : null}
-        <Button size="none" className="h-6 px-2 text-[12px]" disabled={busy || !p.types.length} onClick={() => onTest()}>
+        <Button
+          size="none"
+          className="h-6 px-2 text-[12px]"
+          disabled={busy || !usable.length}
+          title={!usable.length ? '暂无已勾选且协议匹配的可用 CLI' : undefined}
+          onClick={() => onTest()}
+        >
           {testing === p.id ? <Spinner /> : null}
           {testing === p.id ? '测试中' : '测试'}
         </Button>
@@ -272,7 +371,7 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
                 : '提示：单项测试未通过不影响保存与选用，部分带特殊请求头或环境限制的接口在实际派单时仍可由对应执行者直连尝试。'}
             </div>
           ) : null}
-          <ul className="m-0 grid list-none gap-1 p-0">
+          <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-1 p-0">
           {p.support.map((s) => {
             const running = s.enabled && s.supported && (testing === p.id || testing === `${p.id}:${s.type}`);
             const r = running ? undefined : byType.get(s.type);
