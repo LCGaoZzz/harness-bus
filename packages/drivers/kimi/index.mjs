@@ -1,13 +1,20 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, parseToml, providerModels, resolveDirSpec, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.(?:com|ai))(?:\/|$)/i;
+const KIMI_EFFORTS = ['low', 'medium', 'high', 'max'];
+const KIMI_EFFORT_SET = new Set(KIMI_EFFORTS);
+const KIMI_SUPPORT_EFFORTS_LINE = `support_efforts = [${KIMI_EFFORTS.map((e) => JSON.stringify(e)).join(', ')}]`;
+
+function kimiHomeOf(env = null) {
+  return resolveDirSpec(driver.auth.dir, env ?? process.env, homedir());
+}
 
 function readKimiEndpointInfo(opts = {}) {
-  const file = opts.file || join(process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code'), 'config.toml');
+  const file = opts.file || join(kimiHomeOf(opts.env), 'config.toml');
   const parsed = parseToml(file);
   if (!parsed) return { mode: 'official' };
   const providerUrls = {};
@@ -26,10 +33,9 @@ function readKimiEndpointInfo(opts = {}) {
   return { mode: 'custom', baseUrl, ...(resolvedModel ? { models: { default: resolvedModel } } : {}) };
 }
 
-function findWireFile(sessionId, env = {}) {
+function findWireFile(sessionId, env = null) {
   if (!sessionId) return null;
-  const e = env ?? {};
-  const home = e.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
+  const home = kimiHomeOf(env);
   const sessionsRoot = join(home, 'sessions');
   if (!existsSync(sessionsRoot)) return null;
   try {
@@ -95,7 +101,7 @@ function parseKimiStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
   return { state: 'unknown', detail: '该 CLI 没有给出可判读的渠道列表' };
 }
 
-export default defineDriver('kimi', {
+const driver = defineDriver('kimi', {
   auth: {
     status: { parse: parseKimiStatus },
   },
@@ -118,8 +124,8 @@ export default defineDriver('kimi', {
       const models = providerModels(provider, model);
       const exact = model || models[0] || null;
       const q = (s) => JSON.stringify(String(s));
-      const cleanReqEffort = String(effort ?? '').trim();
-      const concreteReqEffort = cleanReqEffort && !/^(on|off|default)$/i.test(cleanReqEffort) ? cleanReqEffort : null;
+      const cleanReqEffort = String(effort ?? '').trim().toLowerCase();
+      const concreteReqEffort = KIMI_EFFORT_SET.has(cleanReqEffort) ? cleanReqEffort : null;
       const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
       const lines = [
         `default_provider = ${q(provider.id)}`,
@@ -137,14 +143,15 @@ export default defineDriver('kimi', {
           : []),
         '',
         ...models.flatMap((m) => {
-          const emitEffort = Boolean(concreteReqEffort && (!exact || m === exact));
+          const emitDefaultEffort = Boolean(concreteReqEffort && (!exact || m === exact));
           return [
             `[models.${q(m)}]`,
             `provider = ${q(provider.id)}`,
             `model = ${q(m)}`,
             `max_context_size = ${contextWindowOf(provider, m, 262144)}`,
             'capabilities = ["image_in", "thinking"]',
-            ...(emitEffort ? [`support_efforts = [${q(concreteReqEffort)}]`, `default_effort = ${q(concreteReqEffort)}`] : []),
+            KIMI_SUPPORT_EFFORTS_LINE,
+            ...(emitDefaultEffort ? [`default_effort = ${q(concreteReqEffort)}`] : []),
             '',
           ];
         }),
@@ -158,17 +165,17 @@ export default defineDriver('kimi', {
     },
   },
 
-  turnError({ sessionId, env = {}, sinceMs = 0 }) {
+  turnError({ sessionId, env = null, sinceMs = 0 }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);
     if (!lines) return null;
-    // Scan backwards so long sessions only JSON.parse the tail lines until the latest turn.ended.
     for (let i = lines.length - 1; i >= 0; i -= 1) {
-      if (!lines[i]) continue;
+      const line = lines[i];
+      if (!line || !line.includes('"turn.ended"')) continue;
       let rec;
       try {
-        rec = JSON.parse(lines[i]);
+        rec = JSON.parse(line);
       } catch {
         continue;
       }
@@ -186,7 +193,7 @@ export default defineDriver('kimi', {
     return null;
   },
 
-  activeTurn({ sessionId, env = {} }) {
+  activeTurn({ sessionId, env = null }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);
@@ -208,7 +215,7 @@ export default defineDriver('kimi', {
     return null;
   },
 
-  sessionUsage({ sessionId, env = {} }) {
+  sessionUsage({ sessionId, env = null }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);
@@ -216,10 +223,11 @@ export default defineDriver('kimi', {
     let used = null;
     let compactions = 0;
     for (let i = 0; i < lines.length; i += 1) {
-      if (!lines[i]) continue;
+      const line = lines[i];
+      if (!line || (!line.includes('token_counting.') && !line.includes('compaction.'))) continue;
       let rec;
       try {
-        rec = JSON.parse(lines[i]);
+        rec = JSON.parse(line);
       } catch {
         continue;
       }
@@ -239,3 +247,5 @@ export default defineDriver('kimi', {
     return RULES_IN_PROMPT;
   },
 });
+
+export default driver;
