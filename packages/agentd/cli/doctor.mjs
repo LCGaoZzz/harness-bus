@@ -180,7 +180,9 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
       ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim()
       : null;
   const { auth, ...preData } = preParsed && typeof preParsed === 'object' ? preParsed : { rows: [], raw: pre.stdout };
-  const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
+  const parsedHealth = hRes && parseJsonOr(hRes.stdout, null);
+  const healthData = !hRes ? null : Array.isArray(parsedHealth?.results)
+    ? parsedHealth : { results: [], error: hRes.stderr || 'health check failed' };
   const authReport = auth ? (await collectAuthReport({ preflight: auth })).report : null;
   const skills = statusSkills();
   const daemonStale = Boolean(daemonRunning && daemonInfo && isDaemonStale(daemonInfo, currentVersion));
@@ -266,7 +268,9 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
   ];
   print(payload, lines.join('\n'));
   if (preflightError) return 1;
-  if (healthData && ((healthData.results ?? []).some((r) => !r.skipped && !r.ok) || healthData.error)) {
+  if (healthData && (hRes.status !== 0 || healthData.error ||
+      (targetCli && !healthData.results.some((r) => r.type === targetCli && r.ok === true && !r.skipped)) ||
+      healthData.results.some((r) => !r.skipped && !r.ok))) {
     return 1;
   }
   if (orphanReport?.errors?.length) return 1;

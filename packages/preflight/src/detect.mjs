@@ -9,6 +9,7 @@ import {
   findBinaries,
   findMissingPlatformDeps,
   isFileSafe,
+  packagePlatformGaps,
   prioritizeBinDirs,
   probeNpmGlobalRoot,
   readJsonSafe,
@@ -110,7 +111,7 @@ export function detectPackages(wanted, roots, opts = {}) {
       .map((r) => {
         const pkg = readPackage(r.path, w.name);
         if (!pkg) return null;
-        const missingPlatformDeps = findMissingPlatformDeps(pkg.dir, r.path, opts);
+        const missingPlatformDeps = packagePlatformGaps(w.name, pkg.dir, r.path, opts);
         return { ...pkg, source: r.label, missingPlatformDeps, broken: missingPlatformDeps.length > 0 };
       })
       .filter(Boolean);

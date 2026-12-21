@@ -1,3 +1,4 @@
+import { findMissingPlatformDeps } from './shared/index.mjs';
 import { describeCliInstall } from '@harness-bus/catalog';
 import agy from './agy/index.mjs';
 import claude from './claude/index.mjs';
@@ -33,6 +34,11 @@ function collectWanted(field, withMatch = false) {
 
 export const wantedPackages = () => collectWanted('packages');
 export const wantedBinaries = () => collectWanted('binaries', true);
+
+export function packagePlatformGaps(name, dir, root, opts) {
+  const driver = Object.values(drivers).find((d) => d.packages.some((p) => p.name === name));
+  return findMissingPlatformDeps(dir, root, { fallback: driver?.platformFallback, ...opts });
+}
 
 export const describeDriverInstall = describeCliInstall;
 

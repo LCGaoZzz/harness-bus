@@ -7,7 +7,7 @@ import {
   defaultBinDirs,
   fallbackNodeModuleRoots,
   findBinaryInDirs,
-  findMissingPlatformDeps,
+  packagePlatformGaps,
   isFileSafe,
   probeNpmGlobalRoot,
   readJsonSafe,
@@ -122,7 +122,7 @@ export function currentInstall() {
       brokenPackages.delete(name);
       return dir;
     }
-    const missingDeps = findMissingPlatformDeps(dir, rootDir);
+    const missingDeps = packagePlatformGaps(name, dir, rootDir);
     if (missingDeps.length > 0) {
       healthyPkgCache.delete(cacheKey);
       if (!brokenPackages.has(name)) brokenPackages.set(name, { dir, missingPlatformDeps: missingDeps });

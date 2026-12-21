@@ -149,7 +149,10 @@ if (command === 'health') {
       else console.log(`✗ ${r.type.padEnd(9)} failed (${r.ms}ms): ${r.error}`);
     }
   }
-  exitClean(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
+  const failed = types
+    ? types.some((type) => !results.some((r) => r.type === type && r.ok === true && !r.skipped))
+    : results.some((r) => !r.skipped && !r.ok);
+  exitClean(failed ? 1 : 0);
   await new Promise(() => {});
 }
 
@@ -189,10 +192,13 @@ if (command === 'probe') {
 }
 
 const summaryDrivers =
-  command === 'check' && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
+  (command === 'check' || command === 'install') && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
 const rows = summarize(summaryDrivers, detected, process.env, readProbes(), binaries);
 
-if (command === 'write' || (command === 'install' && flag('yes'))) {
+const incomplete = rows.some((r) => r.status === 'missing' || r.status === 'broken');
+// npm can exit successfully after skipping an optional platform package.
+const failedInstall = command === 'install' && flag('yes') && types && incomplete;
+if (command === 'write' || (command === 'install' && flag('yes') && !failedInstall)) {
   const file = writeManifest(manifestPath(), buildManifest({ node, detected, binaries }));
   if (!flag('json')) console.log(`\nmanifest written: ${file}`);
 }
@@ -208,7 +214,7 @@ if (flag('json')) {
   }
 }
 
-exitClean(flag('strict') && rows.some((r) => r.status === 'missing' || r.status === 'broken') ? 1 : process.exitCode ?? 0);
+exitClean(failedInstall || (flag('strict') && incomplete) ? 1 : process.exitCode ?? 0);
 
 function readHelp() {
   return [

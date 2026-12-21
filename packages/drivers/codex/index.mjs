@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { NO_RULES, contextWindowOf, defineDriver, packageDir, parseToml, resolveDirSpec, unquoteToml } from '../shared/index.mjs';
@@ -107,6 +107,35 @@ const driver = defineDriver('codex', {
 
   parseSessionWarning: parseCodexSessionWarning,
 
+  setupError(env = process.env) {
+    if (env.CODEX_HOME) {
+      try {
+        if (!statSync(env.CODEX_HOME).isDirectory()) return 'CODEX_HOME 必须指向目录。';
+      } catch {
+        return 'CODEX_HOME 目录不存在或无法访问，请检查配置。';
+      }
+    }
+    const key = env.CODEX_PATH ? 'CODEX_PATH' : 'CODEX_BINARY_PATH';
+    const file = env[key];
+    if (file && isAbsolute(file)) {
+      try {
+        if (statSync(file).isFile()) {
+          accessSync(file, constants.X_OK);
+          return null;
+        }
+      } catch {}
+      return key + ' 未指向可执行文件，请检查路径。';
+    }
+    return null;
+  },
+
+  // The npm launcher falls back to its own vendor tree when the optional package is absent.
+  platformFallback(dir, platform, arch) {
+    const cpu = { arm64: 'aarch64', x64: 'x86_64' }[arch];
+    const os = { darwin: 'apple-darwin', linux: 'unknown-linux-musl', win32: 'pc-windows-msvc' }[platform];
+    if (cpu && os) return join(dir, 'vendor', cpu + '-' + os, 'bin', platform === 'win32' ? 'codex.exe' : 'codex');
+  },
+
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
@@ -120,6 +149,7 @@ const driver = defineDriver('codex', {
       // Align with headless agy/dsh: disable workspace-write sandbox & Guardian Review; workspace bounds stay in agentd.
       env: {
         INITIAL_AGENT_MODE: mode,
+        ...(!process.env.CODEX_PATH && process.env.CODEX_BINARY_PATH ? { CODEX_PATH: process.env.CODEX_BINARY_PATH } : {}),
         ...(pwPath ? { PLAYWRIGHT_BROWSERS_PATH: pwPath } : {}),
         ...(Object.keys(config).length ? { CODEX_CONFIG: JSON.stringify(config) } : {}),
       },
